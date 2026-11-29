@@ -7655,6 +7655,11 @@ static ggml_backend_operator_workspace_status ggml_cuda_operator_workspace_query
         if (!op->src[0] || !op->src[1] || !ggml_cuda_operator_elements(op->src[0],elements) ||
                 !ggml_cuda_operator_elements(op->src[1],elements)) return status::invalid;
         const auto * a=op->src[0];const auto * b=op->src[1];
+        if (ggml_cuda_op_mul_mat_use_fwht(op) &&
+                (b->ne[0]==64 || b->ne[0]==128 || b->ne[0]==256 || b->ne[0]==512 ||
+                 b->ne[0]==1024 || b->ne[0]==2048 || b->ne[0]==4096 || b->ne[0]==8192)) {
+            output=next;return status::success;
+        }
         if (ggml_cuda_op_mul_mat_use_fwht(op)) return status::unsupported;
         switch (ggml_cuda_matmul_route_for(a,b,op,caps.cc,caps.warp_size)) {
             case ggml_cuda_matmul_route::vector_f:
@@ -7672,6 +7677,8 @@ static ggml_backend_operator_workspace_status ggml_cuda_operator_workspace_query
                 if (!ggml_cuda_mmq_workspace_plan(a,b,op,caps.cc,caps.shared_bytes_per_block,caps.nsm,next)) return status::unsupported;
                 break;
             case ggml_cuda_matmul_route::matrix_q_few:
+                if (!ggml_cuda_mmq_few_workspace_plan(a,b,nullptr,next)) return status::unsupported;
+                break;
             case ggml_cuda_matmul_route::matrix_fp8:return status::unsupported;
             case ggml_cuda_matmul_route::cublas: {
                 const auto type=ggml_cuda_cublas_compute_type(a,b,op,caps.cc,ggml_cuda_info().devices[ctx.device].prefer_fp32_acc);

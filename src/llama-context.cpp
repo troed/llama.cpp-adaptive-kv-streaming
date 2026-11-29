@@ -8366,7 +8366,7 @@ bool llama_context::set_serial_recurrent_placement(llama_recurrent_representatio
         auto layer=std::find_if(previous->r_l.begin(),previous->r_l.end(),[](auto * value){return value!=nullptr;});
         if (layer==previous->r_l.end()) return false;
         const auto index=size_t(layer-previous->r_l.begin());
-        auto candidate=std::make_unique<llama_memory_recurrent>(model,previous->r_l[index]->type,previous->s_l[index]->type,
+        auto candidate=std::make_unique<llama_memory_recurrent>(model,true,previous->r_l[index]->type,previous->s_l[index]->type,
             true,previous->size,1,previous->n_rs_seq,[&](int32_t i){return model.hparams.is_recr(i);},
             representation==llama_recurrent_representation::dense_host,true,true,
             representation==llama_recurrent_representation::gdn_fp32);

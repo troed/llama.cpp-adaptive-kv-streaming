@@ -240,6 +240,10 @@ GGML_API enum ggml_backend_memory_arena_state ggml_backend_memory_arena_get_stat
 GGML_API size_t ggml_backend_memory_arena_lease_count(
         ggml_backend_memory_arena_t arena);
 
+// Return the number of live leases on regions outside the persistent layout, i.e. temporary loans.
+GGML_API size_t ggml_backend_memory_arena_transient_lease_count(
+        ggml_backend_memory_arena_t arena);
+
 // Acquire a retained lease for one committed arena region while the gate is open.
 GGML_API ggml_backend_memory_lease_t ggml_backend_memory_arena_acquire(
         ggml_backend_memory_arena_t arena, uint64_t id);

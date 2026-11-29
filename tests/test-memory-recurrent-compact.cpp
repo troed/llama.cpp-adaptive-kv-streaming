@@ -47,7 +47,7 @@ struct fixture {
     fixture(std::vector<llama_seq_id> ids,uint32_t depth) : ids(std::move(ids)),depth(depth) {
         model->hparams.n_layer_all=1;model->hparams.ssm_d_conv=4;model->hparams.ssm_d_inner=384;
         model->hparams.ssm_d_state=64;model->hparams.ssm_dt_rank=6;model->hparams.ssm_n_group=2;
-        memory=std::make_unique<llama_memory_recurrent>(*model,GGML_TYPE_F32,GGML_TYPE_F32,false,
+        memory=std::make_unique<llama_memory_recurrent>(*model,false,GGML_TYPE_F32,GGML_TYPE_F32,false,
                 uint32_t(this->ids.size()),256,depth,nullptr,false,true,true,true);
         GGML_ASSERT(memory->compact_enabled() && memory->configure_selected_sequences(this->ids));
         ggml_backend_buffer_type_t type=nullptr;size_t bytes=0;
@@ -166,7 +166,7 @@ struct fixture {
             for (int c=0;c<channels;++c) t.assert_equal(0,std::memcmp(conv_state.data()+c*history,
                         timeline.data()+(s*channels+c)*(rows+history)+rows-rejected,history*sizeof(float)));
             byte_writer saved;memory->state_write(saved,ids[s],0);
-            llama_memory_recurrent restored(*model,GGML_TYPE_F32,GGML_TYPE_F32,false,1,1,0,nullptr);
+            llama_memory_recurrent restored(*model,false,GGML_TYPE_F32,GGML_TYPE_F32,false,1,1,0,nullptr);
             byte_reader reader(saved.bytes);restored.state_read(reader,0,0);
             std::vector<float> roundtrip(matrix);
             ggml_backend_tensor_get(restored.s_l[0],roundtrip.data(),0,matrix*sizeof(float));
@@ -259,7 +259,7 @@ int main() {
         model->hparams.ssm_n_group = 2;
         for (auto selected : std::vector<std::vector<llama_seq_id>>{{255}, {17, 255}, {255, 5, 17}, {17, 0, 255, 5}}) {
             const auto count = uint32_t(selected.size());
-            llama_memory_recurrent memory(*model, GGML_TYPE_F32, GGML_TYPE_F32, false, count, 256, 7, nullptr,
+            llama_memory_recurrent memory(*model, false, GGML_TYPE_F32, GGML_TYPE_F32, false, count, 256, 7, nullptr,
                     false, true, true, true);
             t.assert_true(memory.compact_enabled());
             t.assert_true(memory.configure_selected_sequences(selected));
@@ -284,7 +284,7 @@ int main() {
         model->hparams.ssm_d_state = 8;
         model->hparams.ssm_n_group = 1;
         for (uint32_t depth : {0u, 3u}) {
-            llama_memory_recurrent memory(*model, GGML_TYPE_F32, GGML_TYPE_F32, false, 1, 1, depth, nullptr,
+            llama_memory_recurrent memory(*model, false, GGML_TYPE_F32, GGML_TYPE_F32, false, 1, 1, depth, nullptr,
                     false, false, false, true);
             t.assert_true(!memory.compact_enabled());
             t.assert_equal(int64_t(depth+1), memory.s_l[0]->ne[1]);

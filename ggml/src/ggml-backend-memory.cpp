@@ -932,6 +932,20 @@ size_t ggml_backend_memory_arena_lease_count(ggml_backend_memory_arena_t arena) 
     return arena_lease_count_locked(arena);
 }
 
+size_t ggml_backend_memory_arena_transient_lease_count(ggml_backend_memory_arena_t arena) {
+    if (arena == nullptr) {
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(arena->mutex);
+    size_t count = 0;
+    for (const auto & view : arena->views) {
+        if (!(view.region.flags & GGML_BACKEND_MEMORY_REGION_PERSISTENT)) {
+            count += view.active_leases;
+        }
+    }
+    return count;
+}
+
 ggml_backend_memory_lease_t ggml_backend_memory_arena_acquire(
         ggml_backend_memory_arena_t arena, uint64_t id) {
     if (arena == nullptr) {

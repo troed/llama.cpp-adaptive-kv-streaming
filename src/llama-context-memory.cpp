@@ -446,7 +446,9 @@ std::unique_ptr<llama_context_memory> llama_context_memory::create(ggml_backend_
             serial_parent->impl->serial_busy || plan.phase_sizes.size() != 2)) return {};
     if (suspended_workspace) {
         if (serial_parent->impl->kv_arena >= serial_parent->impl->arenas.size() ||
-                !serial_parent->impl->fixed_regions_match()) return {};
+                !serial_parent->impl->fixed_regions_match() ||
+                ggml_backend_memory_arena_transient_lease_count(
+                    serial_parent->impl->arenas[serial_parent->impl->kv_arena].arena.get())) return {};
         if (!serial_parent->impl->workspace->leases().empty() || serial_parent->impl->shared_stream->device_grant_bytes()) return {};
         if (std::any_of(plan.phase_sizes[1].begin(),plan.phase_sizes[1].end(),[](size_t bytes) { return bytes != 0; })) return {};
         for (auto * child : serial_parent->impl->serial_children) {

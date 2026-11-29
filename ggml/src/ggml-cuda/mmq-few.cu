@@ -3,6 +3,7 @@
 #include "mma.cuh"
 #include "mmvq.cuh"
 #include "quantize.cuh"
+#include "scratch-plan.h"
 #include "vecdotq.cuh"
 
 #include <type_traits>
@@ -906,6 +907,41 @@ static int ggml_cuda_mmq_few_min_ncols(const ggml_type type, const int cc, const
     }
 }
 
+// Mirrors the pool allocations of ggml_cuda_mul_mat_q_few for the bounded operator arena.
+bool ggml_cuda_mmq_few_workspace_plan(const ggml_tensor * a,const ggml_tensor * b,const ggml_tensor * ids,
+        ggml_backend_operator_workspace & output) {
+    if (!a || !b || a->ne[0]<=0 || a->ne[0]%QK_K) return false;
+    const size_t nunits=size_t(a->ne[0]/QK_K);
+    ggml_backend_operator_workspace next;
+    if (ids) {
+        if (ids->ne[0]<=0 || ids->ne[1]<=0 || a->ne[2]<=0) return false;
+        const int64_t n_entries=ids->ne[0]*ids->ne[1];
+        const int64_t n_used=std::min<int64_t>(a->ne[2],n_entries);
+        // an expert with c > 0 entries (at most one per token) has ceil(c/MMQ_FEW_NCOLS) pairs
+        const int64_t npairs=std::min<int64_t>(n_used + (n_entries - n_used)/MMQ_FEW_NCOLS,
+            int64_t(a->ne[2])*((ids->ne[1] + MMQ_FEW_NCOLS - 1)/MMQ_FEW_NCOLS));
+        size_t bytes=size_t(npairs);
+        if (!ggml_cuda_operator_product(bytes,MMQ_FEW_PAIR_INTS) ||
+                !ggml_cuda_operator_product(bytes,sizeof(int)) ||
+                !ggml_backend_operator_workspace_add(next,bytes)) return false;
+        bytes=size_t(npairs);
+        if (!ggml_cuda_operator_product(bytes,nunits) ||
+                !ggml_cuda_operator_product(bytes,MMQ_FEW_Q8_1_INT4) ||
+                !ggml_cuda_operator_product(bytes,sizeof(int4)) ||
+                !ggml_backend_operator_workspace_add(next,bytes)) return false;
+    } else {
+        if (b->ne[1]<=0 || b->ne[1]>MMQ_FEW_MAX_NCG*MMQ_FEW_NCOLS) return false;
+        const size_t ncg=size_t((b->ne[1] + MMQ_FEW_NCOLS - 1)/MMQ_FEW_NCOLS);
+        size_t bytes=size_t(b->ne[2]);
+        for (const size_t factor : {size_t(b->ne[3]),nunits,ncg,size_t(MMQ_FEW_Q8_1_INT4),sizeof(int4)}) {
+            if (!factor || !ggml_cuda_operator_product(bytes,factor)) return false;
+        }
+        if (!ggml_backend_operator_workspace_add(next,bytes)) return false;
+    }
+    output=next;
+    return true;
+}
+
 bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, const int cc) {
     const int64_t ncols     = ids ? ids->ne[1] : src1->ne[1];
     const int     min_ncols = ggml_cuda_mmq_few_min_ncols(src0->type, cc, src0->ne[0], ids != nullptr);
@@ -937,6 +973,12 @@ void ggml_cuda_mul_mat_q_few(ggml_backend_cuda_context & ctx, const ggml_tensor 
 
 bool ggml_cuda_should_use_mmq_few(const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids, const int cc) {
     GGML_UNUSED_VARS(src0, src1, ids, cc);
+    return false;
+}
+
+bool ggml_cuda_mmq_few_workspace_plan(const ggml_tensor * a,const ggml_tensor * b,const ggml_tensor * ids,
+        ggml_backend_operator_workspace & output) {
+    GGML_UNUSED_VARS(a, b, ids, output);
     return false;
 }
 

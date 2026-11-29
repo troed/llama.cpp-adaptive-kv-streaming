@@ -44,8 +44,8 @@ struct fixture {
         hp.n_layer_all = 1; hp.n_embd = 8; hp.n_head_arr[0] = hp.n_head_kv_arr[0] = 1;
         hp.n_embd_head_k_full = hp.n_embd_head_v_full = 8;
         hp.n_rot_full = 8;
-        cache = std::make_unique<llama_kv_cache>(*model, hp, GGML_TYPE_F32, GGML_TYPE_F32,
-            transposed, false, true, capacity, 4, 1, window, window ? LLAMA_SWA_TYPE_STANDARD : LLAMA_SWA_TYPE_NONE,
+        cache = std::make_unique<llama_kv_cache>(*model, false, hp, GGML_TYPE_F32, GGML_TYPE_F32,
+            transposed, false, true, capacity, 4, window, window ? LLAMA_SWA_TYPE_STANDARD : LLAMA_SWA_TYPE_NONE,
             nullptr, nullptr, nullptr, nullptr);
         std::vector<float> values(size_t(capacity)*8);
         for (size_t i = 0; i < values.size(); ++i) values[i] = float(i + 1) + bias;

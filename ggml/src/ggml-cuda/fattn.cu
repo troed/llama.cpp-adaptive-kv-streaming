@@ -62,7 +62,7 @@ bool ggml_cuda_fattn_workspace_query_launch(ggml_backend_cuda_context & ctx,cons
         const int64_t tiles_kv=(visible+batch-1)/batch;
         if (!tiles_kv || tiles_kv>INT32_MAX || tiles>size_t(INT32_MAX)/size_t(tiles_kv)) return false;
         if (stream_k) {
-            const bool whole=GGML_CUDA_CC_IS_NVIDIA(device.cc) && device.cc==GGML_CUDA_CC_DGX_SPARK && async_kv_preload && scan;
+            const bool whole=GGML_CUDA_CC_IS_NVIDIA(device.cc) && device.cc==GGML_CUDA_CC_GB10 && async_kv_preload && scan;
             const bool force=(GGML_CUDA_CC_IS_NVIDIA(device.cc) && device.cc>=GGML_CUDA_CC_ADA_LOVELACE) ||
                 (amd_wmma_available(device.cc) && q->ne[0]==64);
             ggml_cuda_fattn_stream_k_plan plan;
