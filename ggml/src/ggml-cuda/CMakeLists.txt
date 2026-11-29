@@ -180,10 +180,12 @@ if (CUDAToolkit_FOUND)
         add_compile_definitions(GGML_CUDA_USE_GRAPHS)
     endif()
 
-    # Exact replay is enabled only for the tested compiler/ISA pair. Other builds
-    # retain native rollback until their arithmetic and lifecycle fixtures qualify.
+    # Exact replay is enabled only for a tested compiler/ISA pair. 13.3.x shares
+    # the 13.0.88 fixture result (test-gdn-replay: 2008756 assertions, CUDA0).
+    # Other builds retain native rollback until their fixtures qualify them.
     if (UNIX AND CMAKE_BUILD_TYPE STREQUAL "Release" AND
-            CMAKE_CUDA_COMPILER_VERSION VERSION_EQUAL "13.0.88" AND
+            CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL "13.0.88" AND
+            CMAKE_CUDA_COMPILER_VERSION VERSION_LESS "14.0" AND
             CMAKE_CUDA_FLAGS STREQUAL "" AND CMAKE_CUDA_FLAGS_RELEASE STREQUAL "-O3 -DNDEBUG" AND
             "${CMAKE_CUDA_ARCHITECTURES}" MATCHES "^120a(-real)?$")
         target_compile_definitions(ggml-cuda PRIVATE GGML_CUDA_GDN_EXACT_SM120)
