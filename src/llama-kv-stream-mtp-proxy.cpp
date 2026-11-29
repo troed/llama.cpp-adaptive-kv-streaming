@@ -346,6 +346,7 @@ std::unique_ptr<llama_kv_stream_mtp_proxy> llama_kv_stream_mtp_proxy::create(
         [](void *) { return false; },
         [](void *) {},
         [](void * p) { delete static_cast<std::shared_ptr<implementation> *>(p); },
+        true,true,
         [](void * p, ggml_backend_buffer_type_t buft, const ggml_tensor * op) -> size_t {
             auto & state = **static_cast<std::shared_ptr<implementation> *>(p);
             GGML_UNUSED(buft);

@@ -5319,20 +5319,24 @@ struct test_gated_delta_net : public test_case {
     const bool    permuted_k;
     // lower bound of the log-gate; a mild gate keeps the state alive over the whole sequence
     const float   g_min;
+    const int     compact; // 0: native, 1: capture, 2: replay a captured prefix
 
     std::string vars() override {
         std::string s = VARS_TO_STR13(type, head_count, head_size, n_seq_tokens, n_seqs, v_repeat, permuted, kda, K, correlated, padded_v, padded_q, permuted_k);
         if (g_min != -20.0f) {
             s += "," + VAR_TO_STR(g_min);
         }
+        if (compact) {
+            s += ",compact=" + std::to_string(compact);
+        }
         return s;
     }
 
     test_gated_delta_net(ggml_type type = GGML_TYPE_F32,
             int64_t head_count = 4, int64_t head_size = 16, int64_t n_seq_tokens = 1, int64_t n_seqs = 1,
-            int v_repeat = 1, bool permuted = false, bool kda = false, int64_t K = 1, bool correlated = false, bool padded_v = false, bool padded_q = false, bool permuted_k = false, float g_min = -20.0f)
+            int v_repeat = 1, bool permuted = false, bool kda = false, int64_t K = 1, bool correlated = false, bool padded_v = false, bool padded_q = false, bool permuted_k = false, float g_min = -20.0f, int compact = 0)
         : type(type), head_count(head_count), head_size(head_size), n_seq_tokens(n_seq_tokens), n_seqs(n_seqs),
-          v_repeat(v_repeat), permuted(permuted), kda(kda), K(K), correlated(correlated), padded_v(padded_v), padded_q(padded_q), permuted_k(permuted_k), g_min(g_min) {}
+          v_repeat(v_repeat), permuted(permuted), kda(kda), K(K), correlated(correlated), padded_v(padded_v), padded_q(padded_q), permuted_k(permuted_k), g_min(g_min), compact(compact) {}
 
     ggml_tensor * build_graph(ggml_context * ctx) override {
         ggml_tensor * q;
@@ -5376,13 +5380,32 @@ struct test_gated_delta_net : public test_case {
             k_permuted = ggml_permute(ctx, k_permuted, 0, 2, 1, 3);
             k = ggml_cpy(ctx, k, k_permuted);
         }
-        ggml_tensor * out   = ggml_gated_delta_net(ctx, q, k, v, g, beta, state, K);
+        if (compact==3) {
+            auto * cache=ggml_new_tensor_2d(ctx,type,head_size*head_size*head_count*v_repeat,2*n_seqs);
+            auto * log=ggml_new_tensor_2d(ctx,type,(head_count*v_repeat+head_size*head_count+head_size*head_count*v_repeat)*8,n_seqs);
+            auto * destinations=ggml_new_tensor_1d(ctx,GGML_TYPE_I32,n_seqs);
+            auto * slots=ggml_new_tensor_1d(ctx,GGML_TYPE_I32,n_seqs);
+            ggml_set_name(destinations,"gdn_destinations");ggml_set_name(slots,"gdn_slots");
+            return ggml_gated_delta_net_capture_direct(ctx,q,k,v,g,beta,state,cache,log,destinations,slots,8);
+        }
+        ggml_tensor * out = compact ? ggml_gated_delta_net_capture(ctx, q, k, v, g, beta, state, 8) :
+            ggml_gated_delta_net(ctx, q, k, v, g, beta, state, K);
+        if (compact == 2) {
+            auto part = [&](ggml_gdn_capture_part p) { return ggml_gated_delta_net_capture_view(ctx, out, p); };
+            return ggml_gated_delta_net_replay_prefix(ctx, part(GGML_GDN_CAPTURE_CHECKPOINT), part(GGML_GDN_CAPTURE_DECAY),
+                    part(GGML_GDN_CAPTURE_KEY), part(GGML_GDN_CAPTURE_CORRECTION), int32_t(std::min<int64_t>(n_seq_tokens, 8) / 2));
+        }
         return out;
     }
 
     void initialize_tensors(ggml_context * ctx) override {
         for (ggml_tensor * t = ggml_get_first_tensor(ctx); t != nullptr; t = ggml_get_next_tensor(ctx, t)) {
             if (ggml_is_view_op(t->op)) { continue; }
+            if (!std::strcmp(t->name,"gdn_destinations") || !std::strcmp(t->name,"gdn_slots")) {
+                std::vector<int32_t> indices(size_t(n_seqs),0);
+                for (size_t i=0;i<indices.size();++i) indices[i]=int32_t(i+(!std::strcmp(t->name,"gdn_destinations") ? n_seqs : 0));
+                ggml_backend_tensor_set(t,indices.data(),0,ggml_nbytes(t));continue;
+            }
             if (strcmp(t->name, "g") == 0) {
                 init_tensor_uniform(t, correlated ? -1e-4f : g_min, -1e-4f);
             } else if (strcmp(t->name, "beta") == 0) {
@@ -13701,6 +13724,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
     test_cases.emplace_back(new test_moe_reduce(2048, 15, 40, false, true));
     test_cases.emplace_back(new test_moe_reduce(2048, 16, 32, false, true));
 
+    for (int mode : {1, 2, 3}) for (int64_t rows : {1, 8, 16}) for (int64_t width : {64, 128}) {
+        test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 2, width, rows, 2, 3, false, false, 1, mode));
+    }
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 1, 1));
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 16, 1, 1));
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 16, 1, 1, 1, true, true));
@@ -14446,6 +14472,9 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_perf() {
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 64, 1));  // PP-64
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 256, 1)); // PP-256
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 512, 1)); // PP-512
+    for (int mode : {0, 1, 2, 3}) for (int64_t rows : {4, 8}) for (int64_t slots : {1, 2, 3, 4}) {
+        test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 16, 128, rows, slots, 3, false, false, rows, mode));
+    }
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 32, 128, 1024, 1)); // PP-1024
     // MMA-eligible prefill sweep (16 heads, d=128, K=1): Vulkan cm2 vs CUDA MMA
     test_cases.emplace_back(new test_gated_delta_net(GGML_TYPE_F32, 16, 128, 64, 1));
