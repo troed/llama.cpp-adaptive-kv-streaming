@@ -2804,7 +2804,11 @@ static uint32_t common_get_enabled_speculative_configs(const std::vector<common_
 static constexpr int32_t COMMON_SPECULATIVE_DFLASH_NGRAM_MAX = 7;
 
 static bool common_speculative_is_dflash(common_speculative_type type) {
-    return type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH;
+    // one driver covers all four heads, so the ngram companion is capped for each of them
+    return type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH  ||
+           type == COMMON_SPECULATIVE_TYPE_DRAFT_DSPARK  ||
+           type == COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2 ||
+           type == COMMON_SPECULATIVE_TYPE_DRAFT_LILICORR;
 }
 
 // spike: temporary wide multi-slot admission, ngram companions next to attached MTP
@@ -3006,7 +3010,7 @@ common_params common_base_params_to_speculative(const common_params & params) {
     // construct another streaming pool or reserve a second phase arena.
     result.kv_stream_auxiliary_layers = 0;
     result.no_kv_stream_rs_rollback = false;
-    result.recurrent_rollback_ram = false;
+    result.recurrent_rollback = COMMON_RECURRENT_ROLLBACK_VRAM;
     result.kv_stream_pool_bytes = result.shared_device_memory_bytes = 0;
     result.n_outputs_max = params.n_parallel;
     result.n_outputs_max_per_seq = 1;
@@ -3612,7 +3616,7 @@ bool common_speculative_rebind(common_speculative * spec,llama_context * target,
     common_speculative_impl_draft_dflash * block=nullptr;
     common_speculative_impl_draft_mtp    * mtp  =nullptr;
     for (const auto & candidate : spec->impls) {
-        if (candidate->type==COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH) {
+        if (common_speculative_is_dflash(candidate->type)) {
             if (block) return false;
             block=static_cast<common_speculative_impl_draft_dflash *>(candidate.get());
         } else if (candidate->type==COMMON_SPECULATIVE_TYPE_DRAFT_MTP) {
@@ -3622,7 +3626,7 @@ bool common_speculative_rebind(common_speculative * spec,llama_context * target,
     }
     if (block) {
         if (mtp || std::any_of(spec->impls.begin(),spec->impls.end(),[](const auto & candidate) {
-                return candidate->type!=COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH &&
+                return !common_speculative_is_dflash(candidate->type) &&
                     candidate->type!=COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V;
             }) || !llama_speculative_rebind_compatible(block->params.ctx_tgt,block->params.ctx_dft,target,draft,
                 block->backend_chains.data(),block->backend_chains.size())) return false;

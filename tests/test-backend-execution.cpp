@@ -23,6 +23,7 @@ static const ggml_backend_execution_ops ops{
     [](void *) { return true; },
     [](void * p) { ++static_cast<execution_probe *>(p)->writes; },
     [](void * p) { ++static_cast<execution_probe *>(p)->frees; },
+    false,false,
     [](void *, ggml_backend_buffer_type_t, const ggml_tensor *) { return size_t(0); }
 };
 static_assert(std::is_same_v<decltype(ggml_backend_execution_ops::alloc_size),

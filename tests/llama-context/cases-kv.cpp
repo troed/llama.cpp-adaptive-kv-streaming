@@ -97,12 +97,28 @@ struct case_seq_rm_isolated : ctx_test {
             }
         }
 
-        std::vector<uint8_t> before;
-        if (!get_seq_state(ctx.get(), 1, LLAMA_STATE_SEQ_FLAGS_NONE, before)) {
+        std::vector<uint8_t> removed_state, before;
+        if (!get_seq_state(ctx.get(), 0, LLAMA_STATE_SEQ_FLAGS_NONE, removed_state) ||
+                !get_seq_state(ctx.get(), 1, LLAMA_STATE_SEQ_FLAGS_NONE, before)) {
             return case_result::fail();
         }
 
+        auto * memory = llama_get_memory(ctx.get());
+        const llama_pos peer_min = llama_memory_seq_pos_min(memory, 1);
+        const llama_pos peer_max = llama_memory_seq_pos_max(memory, 1);
+
         if (!seq_rm(ctx.get(), 0)) {
+            return case_result::fail();
+        }
+
+        CTX_REQUIRE(llama_memory_seq_pos_min(memory, 0) == -1 && llama_memory_seq_pos_max(memory, 0) == -1,
+                "sequence removal left history behind for seq 0");
+        CTX_REQUIRE(llama_memory_seq_pos_min(memory, 1) == peer_min && llama_memory_seq_pos_max(memory, 1) == peer_max,
+                "removing seq 0 changed the history of seq 1");
+
+        // Snapshots include the shared allocation cursor: restore the removed peer so both sides
+        // are compared at the same cursor.
+        if (!set_seq_state(ctx.get(), 0, LLAMA_STATE_SEQ_FLAGS_NONE, removed_state)) {
             return case_result::fail();
         }
 

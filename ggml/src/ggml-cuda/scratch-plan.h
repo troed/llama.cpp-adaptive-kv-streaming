@@ -5,6 +5,9 @@
 #include <cstring>
 #include <climits>
 
+struct ggml_backend_cuda_context;
+bool ggml_cuda_operator_workspace_prepare_native(ggml_backend_cuda_context & ctx,const ggml_tensor * op);
+
 struct ggml_cuda_operator_tile_traits {
     int occupancy = 0, nbatch = 0, threads = 0;
 };
@@ -136,6 +139,10 @@ static inline bool ggml_cuda_cublas_workspace_plan(const ggml_tensor * op,ggml_t
 
 bool ggml_cuda_mmq_workspace_plan(const ggml_tensor * a,const ggml_tensor * b,const ggml_tensor * dst,
     int cc,size_t shared_bytes,int nsm,ggml_backend_operator_workspace & output,int * selected_columns=nullptr,int * selected_threads=nullptr);
+
+// Few-row MMQ keeps the quantized activations of every batch, column group and 256-value unit in its own pool buffers.
+bool ggml_cuda_mmq_few_workspace_plan(const ggml_tensor * a,const ggml_tensor * b,const ggml_tensor * ids,
+    ggml_backend_operator_workspace & output);
 
 // Plain MMQ keeps the quantized activations and optional NVFP4 row scales live through Stream-K.
 static inline bool ggml_cuda_mmq_activation_workspace(const ggml_tensor & activations, size_t padded_width,

@@ -10,7 +10,7 @@ Clone and compile this repo:
 
 ```
 cmake -B build -DGGML_NATIVE=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF -DGGML_CUDA=ON \
-  -DGGML_CUDA_FA_QUANTS=q8_0-q4_0,q8_0-q8_0,q4_0-q4_0
+  -DGGML_CUDA_FA_QUANTS=q5_1-q5_1,q8_0-q4_0,q8_0-q8_0,q4_0-q4_0
 cmake --build build --config Release -j
 ```
 
@@ -38,8 +38,8 @@ ctx-size = 200192
 n-gpu-layers = 99
 batch-size = 256
 ubatch-size = 256
-cache-type-k = q8_0
-cache-type-v = q4_0
+cache-type-k = q5_1
+cache-type-v = q5_1
 fit = off
 parallel = 1
 temp = 1.0
@@ -80,61 +80,52 @@ flash-attn = on
 - DFlash2 also accepts an `ngram-*` drafter alongside it
   (`--spec-type ngram-simple,draft-dflash`). The attached ngram depth is capped to
   the 8-row streamed span path (7 tokens), so the pair stays on the span path
-  instead of reserving the wider verify graph the DFlash2 serial arena cannot host.
-  DFlash2-only and MTP+ngram are unchanged.
+  instead of reserving the wider verify graph the DFlash2 serial arena cannot host
+  [see the limits](#draft-length-limits). DFlash2-only and MTP+ngram are unchanged.
 
 Previous fork of Raymond's v1 + ejectable MTP/DFlash2 and ngram-* is on [this branch](https://github.com/troed/llama.cpp-adaptive-kv-streaming/tree/feature/kv-stream-phase-arena-spec)
-## Drafter configurations: MTP3, MTP5, MTP5 + ngram, and DFlash2
+## Drafter configurations: MTP5 + ngram, and DFlash2
 
-All columns come from the same build, the same single GPU, and the same model,
-measured at temperature 0 on one serial request. MTP5 means
-`--spec-draft-n-max 5`; MTP3 is the depth Raymond's branch supports. The third
-column adds an ngram drafter alongside MTP5
-(`--spec-type ngram-simple,draft-mtp`), which the vision projector now loads with
-too [^3]. The fourth column swaps the attached MTP head for the DFlash2 sidecar
-(`--spec-type draft-dflash`, `--spec-draft-n-max 4`, `--spec-draft-p-min 0.8`),
-which drafts from a bounded window rather than a full-history head [^4].
+Both columns come from the same model, the same build and the same single GPU,
+at temperature 0 on one serial request. The first adds an ngram drafter alongside
+MTP5 (`--spec-type ngram-simple,draft-mtp`, `--spec-draft-n-max 5`) [^3]; the
+second swaps the attached MTP head for the DFlash2 sidecar (`--spec-type
+draft-dflash`, `--spec-draft-n-max 4`, `--spec-draft-p-min 0.0`), which drafts
+from a bounded window rather than a full-history head [^4].
 
-The MTP columns use the [installation preset](#installation-tldr-if-you-have-a-16gb-cuda-card):
-the Qwen3.8 vision projector loaded (`mmproj`), `shared-device-memory-mib 3904`,
-`--spec-draft-p-min 0.8` [^2], Q8_0 K / Q4_0 V and Flash Attention, on an
-RTX 5060 Ti with CUDA graphs enabled. The DFlash2 column is the live preset after
-the drafter swap: the same target, KV formats and sampling, but the DFlash2
-sidecar instead of MTP, `shared-device-memory-mib 3728` and no vision projector
-[^4]. Each row is the median of three runs over the frozen corpus (the DFlash2
-column, the mean of three), each run after a discarded warm-up request (the first
-point of a sweep is the only cold one: CUDA-graph capture and the first decode
-after load make it read low); acceptance is prompt-dependent.
+Both were measured on 2026-11-30 from one build, back to back: Q5_1 K / Q5_1 V,
+no `mmproj`, `shared-device-memory-mib 4096` for MTP5+ngram and 3728 for DFlash2,
+`--spec-draft-p-min 0.8` and 0.0 respectively, on an RTX 5060 Ti with CUDA
+graphs enabled. Each row is the median of three warm runs over the frozen corpus,
+each after a cold request with a unique nonce; the cold point gives prefill, and
+acceptance is prompt-dependent.
 
 Decode, tokens per second:
 
-| Context | MTP3 | MTP5 | MTP5 + ngram | DFlash2 |
-| --- | --- | --- | --- | --- |
-| 40k | 47.75 | 61.52 | 116.57 | 46.83 |
-| 80k | 43.47 | 44.76 | 41.41 | 40.91 |
-| 120k | 43.93 | 35.17 | 33.84 | 30.61 |
-| 160k | 28.22 | 41.60 | 33.67 | 34.30 |
+| Context | MTP5 + ngram | DFlash2 |
+| --- | --- | --- |
+| 40k | 30.81 | 40.62 |
+| 80k | 25.99 | 38.76 |
+| 120k | 22.04 | 30.90 |
+| 160k | 16.06 | 20.18 |
 
 Prefill, tokens per second - the depth does not reach this path:
 
-| Context | MTP3 | MTP5 | MTP5 + ngram | DFlash2 |
-| --- | --- | --- | --- | --- |
-| 40k | 790.7 | 783.0 | 785.2 | 787.6 |
-| 80k | 678.5 | 670.8 | 672.3 | 653.6 |
-| 120k | 573.9 | 565.8 | 566.8 | 539.4 |
-| 160k | 494.1 | 487.0 | 486.6 | 463.6 |
+| Context | MTP5 + ngram | DFlash2 |
+| --- | --- | --- |
+| 40k | 833.3 | 878.0 |
+| 80k | 679.2 | 719.4 |
+| 120k | 568.4 | 606.4 |
+| 160k | 489.7 | 523.5 |
 
-The ngram mix is the clear win where the drafter finds long matches: at 40k it
-nearly doubles MTP5 (116.57 vs 61.52), because a single wide ngram round still
-lands. Past 40k its matches are rare but long; the per-round cost is dominated by
-streaming, so those fewer-but-wider rounds stop paying off and the two columns
-converge towards the depth. Accepted tokens decide the rate, not width.
-
-DFlash2 accepts often but drafts shallower: acceptance is 0.71-0.80, yet the
-mean accepted length is only 2.5-3.1, and decode lands below MTP5 at every depth
-(46.83 vs 61.52 at 40k, 30.61 vs 35.17 at 120k). Prefill is close at 40k and
-lower with depth, though that column also runs the smaller 3728 MiB arena
-without `mmproj`, so the prefill gap is not attributable to the drafter alone.
+DFlash2 is ahead of MTP5+ngram at every depth: 40.62 against 30.81 tok/s at 40k
+(1.32x), 30.90 against 22.04 at 120k (1.40x), 20.18 against 16.06 at 160k
+(1.26x), carrying 2.1-2.35 tokens per step against 1.77-1.83. Its acceptance
+reads lower (0.28-0.34) only because `p-min 0.0` attempts more drafts; tokens per
+step is the comparable number. Prefill also favours DFlash2 by 5-7% at every
+depth on the same target file; that path does not run the drafter and the gap was
+not isolated. Both columns jump in step cost at 160k as the streamed KV spills and
+reloads (DFlash2 67.6 to 105.3 ms, MTP5+ngram 79.8 to 113.4 ms).
 
 [^1]: The streamed verify width is derived from the configured speculators, one
 plus the widest draft any of them can produce, and clamped to the context and
@@ -144,7 +135,7 @@ model's own tile workspace, so on the shared-arena path the decode phase keeps
 its KV pool.
 
 [^2]: `--spec-draft-p-min` is the draft's minimum sampling probability. The
-measured rows above use the preset's 0.8 (the installation TL;DR's value). A
+MTP5+ngram row uses 0.8, the DFlash2 row 0.0; the installation TL;DR uses 0.7. A
 different value changes how often the draft continues, so it moves acceptance and
 realized width, and the tables are not comparable across values.
 
@@ -166,10 +157,42 @@ alongside `draft-mtp`; the vision arena previously accepted only plain
 that consumes target features and drafts a candidate block; it is not another
 attached MTP head (see [DFlash2](DFLASH2_ADAPTIVE_KV_ROADMAP.md)). The measured
 column is the live preset after the swap: `--spec-type draft-dflash
---spec-draft-n-max 4 --spec-draft-p-min 0.8`, the ASCII-Condensed `Q2_K_S-MIX`
-sidecar, `shared-device-memory-mib 3728`, `ctx-size 200192` and no vision
-projector. The MTP columns instead loaded `mmproj` into a 3904 MiB arena, so the
-columns are not configuration-identical.
+--spec-draft-n-max 4 --spec-draft-p-min 0.0`, the ASCII-Condensed `Q2_K_S-MIX`
+sidecar, `shared-device-memory-mib 3728`, `ctx-size 200192`, Q5_1 K / V and no
+vision projector. The MTP5+ngram column uses the same target and KV, a 4096 MiB
+arena and `mmproj` disabled.
+
+### Draft length limits
+
+The widest draft any configured speculator can produce sets the streamed verify
+width (one plus that number) and the per-batch output allowance, which the load
+log prints as `n_outputs_max`. The width is clamped to the context and ubatch,
+so a wide draft needs an ubatch at least that large.
+
+| Configuration | Draft tokens | Verify rows |
+| --- | ---: | ---: |
+| MTP5, attached and streamed | 5 | 6 |
+| MTP5 + ngram-simple | 48 | 49 |
+| DFlash2 only, `--spec-draft-n-max 4` (this preset) | 4 | 5 |
+| DFlash2 only, `--spec-draft-n-max 7` (maximum) | 7 | 8 |
+| DFlash2 + ngram-simple | 7 | 8 |
+| DSpark or Lilicorr + ngram-simple | 7 | 8 |
+
+ngram-simple defaults to `--spec-ngram-simple-size-m 48`, so beside attached MTP
+it can propose 48 tokens. The 49 rows are the ngram drafter's, not MTP's: the
+attached head alone contributes at most 5. That verify is admitted because a
+draft wider than the span tile runs as consecutive span-width row tiles [^3]. A
+DFlash2 sidecar cannot host a wider verify graph, so every DFlash family head
+(DFlash2, DSpark, Lilicorr) caps its ngram companion at 7 drafts: the pair stays
+at 8 rows, the span kernel's query width. The cap applies whatever
+`--spec-ngram-simple-size-m` says, and `ngram-map-k4v` next to DFlash2 is checked
+against 1-7 at load.
+
+DFlash2 alone admits `--spec-draft-n-max` 1-7, that is 2-8 rows. Attached MTP
+with streamed KV is capped at 5 drafts (6 rows); a larger
+`--spec-draft-n-max` is refused at load with "attached MTP KV streaming supports
+at most 5 draft tokens". The limits live in `common/speculative.cpp`
+(`common_speculative_n_max`).
 
 ---
 
@@ -210,20 +233,20 @@ Throughput is measured over a common middle output window, after every request r
 
 </details>
 
-### Real workload: Hermes with subagents
+### Real workload: production traffic
 
-This production run included a Hermes agent delegating flight and Hyatt hotel research to two subagents for a trip. The server used DFlash2 with seven proposals plus K4V and supported up to three active slots.
+The refreshed `llm-llmster` capture uses DFlash2 with seven proposals, compact recurrent rollback in VRAM, vision support, and up to three active slots. K4V is disabled in this run.
 
-![Production decode distribution: aggregate tokens per second versus combined context, with separate colors and smoothed mean curves for one, two, and three active slots.](media/oceanus-v3-hermes-decode-distribution.png)
+![Production active-binding decode throughput: aggregate tokens per second versus combined context, with separate colors and smoothed mean curves for one, two, and three active slots.](media/oceanus-v3-production-bound-intervals.png)
 
-Each point represents one decode period, colored by its active slot count. Its throughput is the total emitted decode tokens divided by that period's elapsed time. The matching curves show smoothed average throughput across the observed context range for each color.
+Each point represents a completed decode binding with an unchanged selected slot/task set, colored by parallelism. Its context is the selected slots' combined history at entry; throughput is their total emitted decode tokens divided by the interval after that binding becomes active. Activation and rebinding time are excluded. A new binding starts a new point. Curves show a smoothed average within each color's observed context range.
 
 <details>
 <summary>Production measurement notes</summary>
 
-The chart covers the whole server-log capture from November 19-20, 2026 (CST), including startup probes and any other traffic; it is not filtered exclusively to the travel task. It contains 580 completed decode periods: 497 single-slot, 71 two-slot, and 12 three-slot. Two cancellation-adjacent estimates are marked with hollow diamonds.
+The chart covers the November 26, 2026 production launch from 16:54 to 23:09 CST, on revision `b7188898c`, including startup probes and other traffic. It contains 217 completed decode bindings: 151 single-slot, 41 two-slot, and 25 three-slot. Four cancellation-adjacent estimates are marked with hollow diamonds. The capture ends before the temporary GPU-test pauses; it is an observation of this production revision rather than a benchmark of the subsequent checkpoint and frame-reuse changes.
 
-Context is the combined logical history at period entry, excluding unused arena headroom. Unlike the SWE middle-window measurement, these rates include decode activation and regrouping overhead. Prefill and external tool waits are excluded. Curves use a Gaussian weighted mean with a 12K-token bandwidth, restricted to each color's observed context range. Different requests, output lengths, and draft acceptance rates make this a workload distribution rather than a controlled comparison of slot counts.
+Context is the combined logical history at period entry, excluding unused arena headroom. These rates exclude decode activation/rebinding and prefill. They include scheduling, sampling, and pipeline gaps while the binding is active; they are not GPU-kernel-only timings. The SWE chart uses a different middle-output window. Curves use a Gaussian weighted mean with a 12K-token bandwidth, restricted to each color's observed context range. Different requests, output lengths, and draft acceptance rates make this a workload distribution rather than a controlled comparison of slot counts. Internal adaptive resident/ring repartitions are not separately logged. [Measurements](media/oceanus-v3-production-bound-intervals.csv) / [capture and methodology](media/oceanus-v3-production-bound-intervals.json).
 
 </details>
 
@@ -234,6 +257,7 @@ Context is the combined logical history at period entry, excluding unused arena 
 | [V1](https://www.reddit.com/r/LocalLLM/comments/1w0impd/breaking_vram_barrier_qwen_38_27b_at_262k_context/) | 2026-08-28 | Introduced adaptive KV streaming: keep full KV histories in system RAM and dynamically divide a bounded VRAM pool between resident KV and a shared prefetch ring. |
 | [V2](https://www.reddit.com/r/LocalLLM/comments/1wt03zh/adaptive_kvcache_streaming_v2_full_context_mtp/) | 2026-09-29 | Integrated speculative drafting into the existing streaming infrastructure, sharing KV storage and reusing the same VRAM arena across prefill, drafting, and verification. |
 | V3 ("Oceanus") | 2026-11-21 | Enabled parallel slots by packing their independent per-layer KV histories into a consecutive aggregate working set, mapped onto the shared resident KV pool and ring buffer. |
+| V3.1 | 2026-11-27 | Reduced recurrent-state VRAM with shared histories and compact FP32 checkpoint/log storage; select RAM, full VRAM, or compact VRAM using `--recurrent-rollback`. Bound CUDA workspaces to the arena, preserved KV layout across checkpoints, and reused admitted prefill frames to reduce transition overhead. |
 
 ## Supported Features
 
@@ -245,6 +269,7 @@ Oceanus runs on one CUDA GPU. Model weights and KV-cache quantization are separa
 | KV cache | Q8V8 (`q8_0` / `q8_0`), Q8V4 (`q8_0` / `q4_0`), and Q4V4 (`q4_0` / `q4_0`), subject to compiled kernels and memory fit. |
 | Image input | Optional matching `mmproj` for still images and interleaved image/text prompts. Text-only execution explicitly disables the projector. |
 | Drafting | Target-only; MTP with 1-3 proposals on both models; DFlash2 with 1-7 proposals on Qwen; Qwen DFlash2 + CPU K4V with independently selected neural/copy lengths of 1-7. |
+| Qwen recurrent rollback | Explicitly select `--recurrent-rollback ram`, `vram` (full state), or `compact` (qualified FP32 checkpoint/log storage in VRAM). No default; refit the arena after selecting a mode. |
 | Parallel requests | Configurable logical slots, one shared GPU arena, independent histories, and jointly executed selections that fit the context and memory budgets. |
 
 Q8V8 and Q8V4 have full-model reference profiles. Q4V4 is available through the common KV reader, with narrower full-model qualification; availability is not evidence that every model/drafter/image combination has been qualified. GPU execution evidence covers selected one- to four-slot profiles. Larger configured counts and other GPUs need their own qualification; see the [qualification ledger](MULTI_SLOT_PHASE_ARENA_ROADMAP.md).
@@ -384,7 +409,18 @@ if ($OceanusMMProj) {
 }
 ```
 
-The finder will check image shapes and supply fitted image limits in step 7. Multiple images or different workloads can require another fit.
+The finder will check image shapes and supply fitted image limits in step 7. Multiple images or different workloads can require another fit. Full validation is required for long histories: if a preflight candidate runs out of physical memory during validation, the finder searches the full workload for a valid size without an automatic reserve.
+
+To keep a required image budget, add `--fixed-image-budget` to the finder. For example, these settings fit the arena while retaining 4,096 image tokens for every reported aspect ratio:
+
+```bash
+FIT+=(--image-max-tokens 4096 --fixed-image-budget)
+```
+
+```powershell
+$FIT += @('--image-max-tokens', '4096', '--fixed-image-budget')
+```
+
 
 ### 4. Choose the drafting mode
 
@@ -518,21 +554,33 @@ $CMD += @('--model-draft', $OceanusDraftModel, '--spec-draft-ngl', '999')
 $FIT += @('--model-draft', $OceanusDraftModel)
 ```
 
-**Optional: keep Qwen rollback snapshots in RAM.** Speculative verification retains recurrent-state snapshots so it can restore a rejected prefix. These stay on the native backend by default (VRAM with CUDA offload). Their footprint grows with draft depth and the number of selected slots, which can reduce the number of requests that decode together in a small arena. To reduce that footprint, append the following to both commands; transfers may reduce decode speed. This changes rollback snapshots only, not live recurrent state or attention KV. Refit the arena whenever you change this choice. Gemma has no recurrent rollback state.
+**Choose recurrent rollback storage: `--recurrent-rollback <option>`.** Recurrent speculative rollback requires an explicit choice; there is no default. Select a mode before fitting the arena, and pass the same selection to the server and finder:
 
-Bash:
+| Option | Storage | When to choose it |
+| --- | --- | --- |
+| `--recurrent-rollback ram` | Full rollback snapshots in system RAM. | VRAM is scarce and you need more space for KV. Host/device transfers add decode cost. |
+| `--recurrent-rollback vram` | Full rollback state in VRAM. | VRAM is sufficient and you prioritize rollback speed without host transfers or prefix replay. |
+| `--recurrent-rollback compact` | Compact FP32 checkpoints/logs in VRAM. | VRAM is limited, but you want to keep rollback on the GPU. Replay typically has a milder performance cost than RAM transfers. |
+
+Linux/macOS shell (choose `ram`, `vram`, or `compact`):
 
 ```bash
-CMD+=(--recurrent-rollback-ram)
-FIT+=(--recurrent-rollback-ram)
+read -r -p "Rollback mode (ram/vram/compact): " ROLLBACK_MODE
+CMD+=(--recurrent-rollback "$ROLLBACK_MODE")
+FIT+=(--recurrent-rollback "$ROLLBACK_MODE")
 ```
 
-PowerShell:
+Windows PowerShell:
 
 ```powershell
-$CMD += '--recurrent-rollback-ram'
-$FIT += '--recurrent-rollback-ram'
+$ROLLBACK_MODE = Read-Host 'Rollback mode (ram/vram/compact)'
+$CMD += @('--recurrent-rollback', $ROLLBACK_MODE)
+$FIT += @('--recurrent-rollback', $ROLLBACK_MODE)
 ```
+
+This selects rollback storage; live recurrent state and attention KV keep their normal placement. The recurrent-state footprint grows with draft depth and selected slot count, so refit the arena after choosing a mode. Recorded full-versus-compact recurrent-storage footprints per selected Qwen request are 598.50 versus 318.41 MiB with MTP3, and 1,197.00 versus 331.95 MiB with DFlash7. The fastest choice depends on context, transfers, replay cost, and available KV capacity.
+
+Compact CUDA execution is currently gated to the qualified Linux Release build using NVCC 13.0.88 and `sm120a`; other builds retain native storage. Target-only and Gemma do not use recurrent speculative rollback, so they do not require this selection. Check the observed representation in the finder log. The [rollback qualification ledger](docs/development/compact-recurrent-rollback.md) records the arithmetic contract and hardware limits.
 
 ### 5. Choose slots and the context budget
 
@@ -899,7 +947,7 @@ Shared ring  [ target suffixes, refilled as layers advance   ]
 Workspace    [ target verification of anchor and candidates ]
 ```
 
-The accepted prefix is committed. A rejection also restores the matching recurrent state and truncates or replays the provisional suffix; changing KV length alone would be insufficient. Rollback snapshots stay on the native backend by default. With `--recurrent-rollback-ram`, host-backed candidates and bounded device staging reduce their VRAM footprint at the cost of transfers. Workspace, draft weights, active state, and transfers still cost memory and time. See [MTP design and qualification](MTP_ADAPTIVE_KV_ROADMAP.md).
+The accepted prefix is committed. A rejection also restores the matching recurrent state and truncates or replays the provisional suffix; changing KV length alone would be insufficient. Choose rollback storage explicitly with `--recurrent-rollback ram`, `vram`, or `compact`. With `--recurrent-rollback ram`, host-backed candidates and bounded device staging reduce their VRAM footprint at the cost of transfers. Workspace, draft weights, active state, and transfers still cost memory and time. See [MTP design and qualification](MTP_ADAPTIVE_KV_ROADMAP.md).
 
 #### Gemma MTP: borrow the target's KV
 
