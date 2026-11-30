@@ -10,7 +10,7 @@ Clone and compile this repo:
 
 ```
 cmake -B build -DGGML_NATIVE=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF -DGGML_CUDA=ON \
-  -DGGML_CUDA_FA_QUANTS=q8_0-q4_0,q8_0-q8_0,q4_0-q4_0
+  -DGGML_CUDA_FA_QUANTS=q5_1-q5_1,q8_0-q4_0,q8_0-q8_0,q4_0-q4_0
 cmake --build build --config Release -j
 ```
 
@@ -38,8 +38,8 @@ ctx-size = 200192
 n-gpu-layers = 99
 batch-size = 256
 ubatch-size = 256
-cache-type-k = q8_0
-cache-type-v = q4_0
+cache-type-k = q5_1
+cache-type-v = q5_1
 fit = off
 parallel = 1
 temp = 1.0
@@ -84,57 +84,48 @@ flash-attn = on
   DFlash2-only and MTP+ngram are unchanged.
 
 Previous fork of Raymond's v1 + ejectable MTP/DFlash2 and ngram-* is on [this branch](https://github.com/troed/llama.cpp-adaptive-kv-streaming/tree/feature/kv-stream-phase-arena-spec)
-## Drafter configurations: MTP3, MTP5, MTP5 + ngram, and DFlash2
+## Drafter configurations: MTP5 + ngram, and DFlash2
 
-All columns come from the same build, the same single GPU, and the same model,
-measured at temperature 0 on one serial request. MTP5 means
-`--spec-draft-n-max 5`; MTP3 is the depth Raymond's branch supports. The third
-column adds an ngram drafter alongside MTP5
-(`--spec-type ngram-simple,draft-mtp`), which the vision projector now loads with
-too [^3]. The fourth column swaps the attached MTP head for the DFlash2 sidecar
-(`--spec-type draft-dflash`, `--spec-draft-n-max 4`, `--spec-draft-p-min 0.8`),
-which drafts from a bounded window rather than a full-history head [^4].
+Both columns come from the same model, the same build and the same single GPU,
+at temperature 0 on one serial request. The first adds an ngram drafter alongside
+MTP5 (`--spec-type ngram-simple,draft-mtp`, `--spec-draft-n-max 5`) [^3]; the
+second swaps the attached MTP head for the DFlash2 sidecar (`--spec-type
+draft-dflash`, `--spec-draft-n-max 4`, `--spec-draft-p-min 0.0`), which drafts
+from a bounded window rather than a full-history head [^4].
 
-The MTP columns use the [installation preset](#installation-tldr-if-you-have-a-16gb-cuda-card):
-the Qwen3.8 vision projector loaded (`mmproj`), `shared-device-memory-mib 3904`,
-`--spec-draft-p-min 0.8` [^2], Q8_0 K / Q4_0 V and Flash Attention, on an
-RTX 5060 Ti with CUDA graphs enabled. The DFlash2 column is the live preset after
-the drafter swap: the same target, KV formats and sampling, but the DFlash2
-sidecar instead of MTP, `shared-device-memory-mib 3728` and no vision projector
-[^4]. Each row is the median of three runs over the frozen corpus (the DFlash2
-column, the mean of three), each run after a discarded warm-up request (the first
-point of a sweep is the only cold one: CUDA-graph capture and the first decode
-after load make it read low); acceptance is prompt-dependent.
+Both were measured on 2026-11-30 from one build, back to back: Q5_1 K / Q5_1 V,
+no `mmproj`, `shared-device-memory-mib 4096` for MTP5+ngram and 3728 for DFlash2,
+`--spec-draft-p-min 0.8` and 0.0 respectively, on an RTX 5060 Ti with CUDA
+graphs enabled. Each row is the median of three warm runs over the frozen corpus,
+each after a cold request with a unique nonce; the cold point gives prefill, and
+acceptance is prompt-dependent.
 
 Decode, tokens per second:
 
-| Context | MTP3 | MTP5 | MTP5 + ngram | DFlash2 |
-| --- | --- | --- | --- | --- |
-| 40k | 47.75 | 61.52 | 116.57 | 46.83 |
-| 80k | 43.47 | 44.76 | 41.41 | 40.91 |
-| 120k | 43.93 | 35.17 | 33.84 | 30.61 |
-| 160k | 28.22 | 41.60 | 33.67 | 34.30 |
+| Context | MTP5 + ngram | DFlash2 |
+| --- | --- | --- |
+| 40k | 30.81 | 40.62 |
+| 80k | 25.99 | 38.76 |
+| 120k | 22.04 | 30.90 |
+| 160k | 16.06 | 20.18 |
 
 Prefill, tokens per second - the depth does not reach this path:
 
-| Context | MTP3 | MTP5 | MTP5 + ngram | DFlash2 |
-| --- | --- | --- | --- | --- |
-| 40k | 790.7 | 783.0 | 785.2 | 787.6 |
-| 80k | 678.5 | 670.8 | 672.3 | 653.6 |
-| 120k | 573.9 | 565.8 | 566.8 | 539.4 |
-| 160k | 494.1 | 487.0 | 486.6 | 463.6 |
+| Context | MTP5 + ngram | DFlash2 |
+| --- | --- | --- |
+| 40k | 833.3 | 878.0 |
+| 80k | 679.2 | 719.4 |
+| 120k | 568.4 | 606.4 |
+| 160k | 489.7 | 523.5 |
 
-The ngram mix is the clear win where the drafter finds long matches: at 40k it
-nearly doubles MTP5 (116.57 vs 61.52), because a single wide ngram round still
-lands. Past 40k its matches are rare but long; the per-round cost is dominated by
-streaming, so those fewer-but-wider rounds stop paying off and the two columns
-converge towards the depth. Accepted tokens decide the rate, not width.
-
-DFlash2 accepts often but drafts shallower: acceptance is 0.71-0.80, yet the
-mean accepted length is only 2.5-3.1, and decode lands below MTP5 at every depth
-(46.83 vs 61.52 at 40k, 30.61 vs 35.17 at 120k). Prefill is close at 40k and
-lower with depth, though that column also runs the smaller 3728 MiB arena
-without `mmproj`, so the prefill gap is not attributable to the drafter alone.
+DFlash2 is ahead of MTP5+ngram at every depth: 40.62 against 30.81 tok/s at 40k
+(1.32x), 30.90 against 22.04 at 120k (1.40x), 20.18 against 16.06 at 160k
+(1.26x), carrying 2.1-2.35 tokens per step against 1.77-1.83. Its acceptance
+reads lower (0.28-0.34) only because `p-min 0.0` attempts more drafts; tokens per
+step is the comparable number. Prefill also favours DFlash2 by 5-7% at every
+depth on the same target file; that path does not run the drafter and the gap was
+not isolated. Both columns jump in step cost at 160k as the streamed KV spills and
+reloads (DFlash2 67.6 to 105.3 ms, MTP5+ngram 79.8 to 113.4 ms).
 
 [^1]: The streamed verify width is derived from the configured speculators, one
 plus the widest draft any of them can produce, and clamped to the context and
@@ -144,7 +135,7 @@ model's own tile workspace, so on the shared-arena path the decode phase keeps
 its KV pool.
 
 [^2]: `--spec-draft-p-min` is the draft's minimum sampling probability. The
-measured rows above use the preset's 0.8 (the installation TL;DR's value). A
+MTP5+ngram row uses 0.8, the DFlash2 row 0.0; the installation TL;DR uses 0.7. A
 different value changes how often the draft continues, so it moves acceptance and
 realized width, and the tables are not comparable across values.
 
@@ -166,10 +157,10 @@ alongside `draft-mtp`; the vision arena previously accepted only plain
 that consumes target features and drafts a candidate block; it is not another
 attached MTP head (see [DFlash2](DFLASH2_ADAPTIVE_KV_ROADMAP.md)). The measured
 column is the live preset after the swap: `--spec-type draft-dflash
---spec-draft-n-max 4 --spec-draft-p-min 0.8`, the ASCII-Condensed `Q2_K_S-MIX`
-sidecar, `shared-device-memory-mib 3728`, `ctx-size 200192` and no vision
-projector. The MTP columns instead loaded `mmproj` into a 3904 MiB arena, so the
-columns are not configuration-identical.
+--spec-draft-n-max 4 --spec-draft-p-min 0.0`, the ASCII-Condensed `Q2_K_S-MIX`
+sidecar, `shared-device-memory-mib 3728`, `ctx-size 200192`, Q5_1 K / V and no
+vision projector. The MTP5+ngram column uses the same target and KV, a 4096 MiB
+arena and `mmproj` disabled.
 
 ---
 
