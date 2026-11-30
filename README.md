@@ -11,14 +11,16 @@ Clone and compile this repo:
 
 ```
 cmake -B build -DGGML_NATIVE=ON -DLLAMA_BUILD_EXAMPLES=OFF -DLLAMA_BUILD_TESTS=OFF -DGGML_CUDA=ON \
-  -DGGML_CUDA_FA_QUANTS=q5_1-q5_1,q8_0-q4_0,q8_0-q8_0,q4_0-q4_0
+  -DGGML_CUDA_FA_QUANTS=q5_1-q5_1
 cmake --build build --config Release -j
 ```
 
-> **Do not drop the extra `GGML_CUDA_FA_QUANTS` entries.** The `q8_0-q8_0` and `q4_0-q4_0`
-> kernels are required for native KV-stream attention; a pair-only list (`q8_0-q4_0` alone)
-> builds but makes long streaming requests fail at the prefill→decode transition. See
-> [Required FlashAttention kernels](#required-flashattention-kernels).
+> **Compile the kernels for the KV type you run.** Native KV-stream attention needs the
+> K-V pair kernel plus a same-type kernel for each side, so a mixed pair alone
+> (`q8_0-q4_0` without `q8_0-q8_0` and `q4_0-q4_0`) builds but makes long streaming
+> requests fail at the prefill to decode transition. The recommended Q5_1 K / Q5_1 V
+> needs only `q5_1-q5_1`; add the pair entries for any other cache type you intend to
+> run. See [Required FlashAttention kernels](#required-flashattention-kernels).
 
 Put this in your models-preset.ini:
 
@@ -33,7 +35,7 @@ n-gpu-layers-draft = all
 # Matching DFlash2 sidecar
 md = Qwen3.8-27B-ASCII-Condensed-DFlash2-Q2_K_S-MIX.gguf
 # If all 16GB are available to the model, else lower this value
-shared-device-memory-mib = 3584
+kv-stream-arena-mib = 3584
 recurrent-rollback = compact
 # Any suitable template
 chat-template-file = chat_template_qwen3.8.jinja
@@ -65,6 +67,7 @@ The 3584 MiB arena leaves room for the DFlash2 sidecar, which loads outside it.
 decode KV pool stays resident at 160k. MTP5 + ngram needs `4096` and
 `recurrent-rollback = ram` instead; see
 [the comparison](#drafter-configurations-dflash2--ngram-recommended-and-mtp5--ngram).
+The older `shared-device-memory-mib` spelling of the arena key is still accepted.
 
 ## What's different compared to Raymond's own repo
 
@@ -78,7 +81,8 @@ decode KV pool stays resident at 160k. MTP5 + ngram needs `4096` and
   [`42f6a58fd`](https://github.com/ggml-org/llama.cpp/commit/42f6a58fd1bfd475d9f09ea3bf7ef671c059eaf2) (2026-11-22).
 - Synced to Raymond's adaptive-KV fork, now on V3 ("Oceanus", multi-slot): merged
   [RaymondHuang210129/llama.cpp-adaptive-kv-streaming](https://github.com/RaymondHuang210129/llama.cpp-adaptive-kv-streaming)
-  [`0ddabe803`](https://github.com/RaymondHuang210129/llama.cpp-adaptive-kv-streaming/commit/0ddabe803c18f7b501ed3074f3e00a06542ef3e7) (2026-11-22)
+  [`08be8d03b`](https://github.com/RaymondHuang210129/llama.cpp-adaptive-kv-streaming/commit/08be8d03b90f9102b0368b00322b94f97aa8e160)
+  (2026-11-28), including the v3.1 compact recurrent rollback.
 - ngram speculators can run alongside attached MTP on a streamed context, serial
   and multi-slot alike:
   `--spec-type ngram-simple,draft-mtp` (any `ngram-*` type works) lets the ngram
@@ -113,7 +117,7 @@ ngram-simple,draft-mtp`, `--spec-draft-n-max 5`, `--spec-draft-p-min 0.8`) [^3].
 
 Both columns were measured on 2026-11-30 on an RTX 5060 Ti with CUDA graphs
 enabled, temperature 0, one serial request, Q5_1 K / Q5_1 V and `ctx-size
-200192`. DFlash2 uses `shared-device-memory-mib 3584`, `recurrent-rollback =
+200192`. DFlash2 uses `kv-stream-arena-mib 3584`, `recurrent-rollback =
 compact` and the F16 `mmproj`; MTP5+ngram uses 4096, `ram` rollback and no
 `mmproj`. Each row is the median of three warm runs over the frozen corpus, each
 after a cold request with a unique nonce; the cold point gives prefill, and
@@ -187,7 +191,7 @@ that consumes target features and drafts a candidate block; it is not another
 attached MTP head (see [DFlash2](DFLASH2_ADAPTIVE_KV_ROADMAP.md)). The measured
 column is the recommended preset: `--spec-type ngram-simple,draft-dflash
 --spec-draft-n-max 4 --spec-draft-p-min 0.0`, the ASCII-Condensed `Q2_K_S-MIX`
-sidecar, `shared-device-memory-mib 3584`, `recurrent-rollback = compact`,
+sidecar, `kv-stream-arena-mib 3584`, `recurrent-rollback = compact`,
 `ctx-size 200192`, Q5_1 K / V and the F16 `mmproj`. Four proposals beat seven:
 the ngram companion is clamped to the draft depth, so seven mostly adds rejected
 continuations (2.10 against 2.31 tokens per step at 40k on one fixed prompt,
@@ -681,23 +685,23 @@ After successful validation, the finder ends with a selected command. For exampl
 
 ```text
 Selected command (posix):
-/path/to/llama-server ... --shared-device-memory-mib 2048 ...
+/path/to/llama-server ... --kv-stream-arena-mib 2048 ...
 ```
 
-On Windows the heading is `Selected command (powershell):`. **Copy the number immediately after `--shared-device-memory-mib`.** The same number is saved as `arena_mib` in `result.json`.
+On Windows the heading is `Selected command (powershell):`. **Copy the number immediately after `--kv-stream-arena-mib`.** The same number is saved as `arena_mib` in `result.json`.
 
 Append it to the command you have been building. **Replace 2048 below with the value from your own run**; these example numbers are not recommended arena sizes.
 
 Bash:
 
 ```bash
-CMD+=(--shared-device-memory-mib 2048)
+CMD+=(--kv-stream-arena-mib 2048)
 ```
 
 PowerShell:
 
 ```powershell
-$CMD += @('--shared-device-memory-mib', '2048')
+$CMD += @('--kv-stream-arena-mib', '2048')
 ```
 
 **If images are enabled**, also copy the exact `--image-min-tokens` and `--image-max-tokens` values from the selected command. For example:
@@ -756,7 +760,14 @@ Forward-JIT runs older-target code on a newer GPU. It does not reproduce an olde
 
 Native KV-stream attention needs, besides the K–V pair kernel itself, a **same-type (or
 f16-paired) kernel for each side**. Compile them with `-DGGML_CUDA_FA_ALL_QUANTS=ON`, or a
-`GGML_CUDA_FA_QUANTS` list that contains the pair *and* each side. For mixed Q8_0 K / Q4_0 V:
+`GGML_CUDA_FA_QUANTS` list that contains the pair *and* each side. For the
+recommended Q5_1 K / Q5_1 V the pair and both sides are the same kernel:
+
+```sh
+-DGGML_CUDA_FA_QUANTS="q5_1-q5_1"
+```
+
+For mixed Q8_0 K / Q4_0 V:
 
 ```sh
 -DGGML_CUDA_FA_QUANTS="q8_0-q4_0,q8_0-q8_0,q4_0-q4_0"
@@ -773,10 +784,11 @@ ggml_backend_cuda_graph_compute: managed node ... failed with status -1
 srv decode: Compute error.
 ```
 
-The resolved mode is logged at load: `KV attention mode native-direct (fallback=0)` is correct;
-`f16-convert` means the kernels are missing and long streaming decodes will fail. (This is a
-real trap: a pair-only list such as `-DGGML_CUDA_FA_QUANTS=q8_0-q4_0` compiles cleanly and
-starts fine, then dies only once decode begins.)
+The compiled list is logged at load (`system_info: ... FA_QUANTS = ...`); if it
+lacks the pair for your cache types, the backend takes the F16 conversion path
+and long streaming decodes will fail. (This is a real trap: a pair-only list such
+as `-DGGML_CUDA_FA_QUANTS=q8_0-q4_0` compiles cleanly and starts fine, then dies
+only once decode begins.)
 
 `GGML_CUDA_FA_QUANTS` is the current mechanism; `GGML_CUDA_FA_ALL_QUANTS` is deprecated in
 current ggml but still maps to `FA_QUANTS=all`. CUDA 13 cannot compile the pre-SM75 targets; use

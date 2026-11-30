@@ -86,7 +86,7 @@ def server(args, mode, extra=(), reject=False, env_extra=None):
                "--cache-ram", str(args.cache_ram_mib), "--ctx-checkpoints", "8", "--image-min-tokens", "64",
                "--image-max-tokens", "4096", "--slots", "--no-webui", "--log-verbosity", str(getattr(args, "log_verbosity", 4))]
     if mode.startswith("arena"):
-        command += ["--shared-device-memory-mib", str(args.arena_mib)]
+        command += ["--kv-stream-arena-mib", str(args.arena_mib)]
     command += speculative
     if getattr(args,"lifecycle",False):
         command += ["--slot-save-path",str(slot_path.resolve())]

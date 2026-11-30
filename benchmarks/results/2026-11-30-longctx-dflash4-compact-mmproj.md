@@ -16,7 +16,7 @@ point gives prefill and the warm median gives decode. Script:
 spec-type = ngram-simple,draft-dflash
 spec-draft-n-max = 4
 spec-draft-p-min = 0.0
-shared-device-memory-mib = 3584
+kv-stream-arena-mib = 3584
 recurrent-rollback = compact
 mmproj = Qwen3.8-mmproj-BF16.gguf
 cache-type-k = q5_1, cache-type-v = q5_1

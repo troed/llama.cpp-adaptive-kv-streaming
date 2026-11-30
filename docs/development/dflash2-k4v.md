@@ -39,7 +39,7 @@ KV_ARENA=$(python3 -c 'import json; print(json.load(open("benchmarks/results/my-
 "$KV_SERVER" --model "$KV_MODEL" --model-draft "$KV_DFLASH" \
   --ctx-size 8192 --parallel 1 --batch-size 256 --ubatch-size 256 \
   --n-gpu-layers 999 --spec-draft-ngl 999 --flash-attn on --fit off \
-  --shared-device-memory-mib "$KV_ARENA" \
+  --kv-stream-arena-mib "$KV_ARENA" \
   --cache-type-k q8_0 --cache-type-v q4_0 --no-mmproj \
   --spec-type ngram-map-k4v,draft-dflash \
   --spec-draft-n-max 7 --spec-draft-n-min 0 --spec-draft-p-min 0 \

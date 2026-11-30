@@ -144,7 +144,7 @@ def server_command(args, arena_mib):
     command = [str(args.server), "--model", str(args.model), "--ctx-size", str(args.context_size),
                "--batch-size", str(args.batch_size), "--ubatch-size", str(args.ubatch_size), "--parallel", str(getattr(args, "parallel", 1)),
                "--n-gpu-layers", "999", "--flash-attn", "on", "--cache-type-k", args.cache_type_k,
-               "--cache-type-v", args.cache_type_v, "--shared-device-memory-mib", str(arena_mib), "--fit", "off",
+               "--cache-type-v", args.cache_type_v, "--kv-stream-arena-mib", str(arena_mib), "--fit", "off",
                "--spec-type", {"none":"none", "mtp":"draft-mtp", "dflash":"draft-dflash", "dflash-k4v":"ngram-map-k4v,draft-dflash"}[args.spec_mode],
                "--host", "127.0.0.1", "--port", str(args.port), "--offline", "--no-context-shift", "--cache-ram", "0",
                "-lv", str(max(args.verbosity, 4 if args.spec_mode == "dflash-k4v" or args.copy_probe else 0))]

@@ -380,7 +380,7 @@ class ArenaFinderTests(unittest.TestCase):
         for mode, depth in (("none", 0), ("mtp", 3), ("dflash", 7)):
             args = self.args("--spec-mode", mode, *(["--model-draft", "draft.gguf"] if mode == "dflash" else []))
             command = FINDER.server_command(args, 1234)
-            self.assertEqual(command[command.index("--shared-device-memory-mib") +1], "1234")
+            self.assertEqual(command[command.index("--kv-stream-arena-mib") +1], "1234")
             self.assertEqual(args.draft_length, depth)
             self.assertEqual(command[command.index("--spec-type") +1], {"none":"none","mtp":"draft-mtp","dflash":"draft-dflash"}[mode])
             self.assertNotIn("--spec-draft-type-k", command)

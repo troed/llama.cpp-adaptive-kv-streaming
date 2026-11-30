@@ -104,7 +104,7 @@ def qualify(args):
     command = [str(args.server.resolve()), "--model", str(args.model.resolve()), "--parallel", str(args.parallel),
                "--ctx-size", str(args.context_size), "--batch-size", str(args.batch_size), "--ubatch-size", str(args.ubatch_size), "--n-gpu-layers", "999",
                "--flash-attn", "on", "--cache-type-k", args.cache_type_k, "--cache-type-v", args.cache_type_v,
-               "--shared-device-memory-mib", str(args.arena_mib), "--fit", "off", "--no-mmproj", "--offline",
+               "--kv-stream-arena-mib", str(args.arena_mib), "--fit", "off", "--no-mmproj", "--offline",
                "--no-context-shift", "--no-warmup", "--cache-ram", "0", "--no-webui", "--threads", "4",
                "--threads-batch", "4", "--host", "127.0.0.1", "--port", str(port), "-lv",
                "4" if args.check_checkpoint_coverage else "3"]

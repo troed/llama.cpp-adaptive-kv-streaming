@@ -67,7 +67,7 @@ build-v2/bin/llama-server \
   --model /path/to/Qwen3.8-27B-UD-IQ4_XS.gguf \
   --model-draft /path/to/Qwen3.8-27B-DFlash2-Q2_K_S-MIX.gguf \
   --mmproj /path/to/mmproj-Qwen3.8-27B-F16.gguf \
-  --shared-device-memory-mib "$DF_ARENA" --ctx-size 8192 \
+  --kv-stream-arena-mib "$DF_ARENA" --ctx-size 8192 \
   --parallel 1 --batch-size 256 --ubatch-size 256 --fit off \
   --n-gpu-layers 999 --spec-draft-ngl 999 --flash-attn on \
   --cache-type-k q8_0 --cache-type-v q4_0 \
