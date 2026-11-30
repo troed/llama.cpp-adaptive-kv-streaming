@@ -77,6 +77,33 @@ bool llama_compute_workspace_plan_make(
                 return false;
             }
         }
+
+        // Host groups hold small late-bound inputs, e.g. the row indices of a publication added after the
+        // reserve. Quantize them up so such a graph still fits the fixed arena instead of needing a grow.
+        constexpr size_t host_slack = size_t(1) << 20;
+        for (size_t group = 0; group < n_groups; ++group) {
+            if (!ggml_backend_buft_is_host(next.groups[group].buft)) {
+                continue;
+            }
+            size_t maximum = 0;
+            for (size_t phase = 0; phase < n_phases; ++phase) {
+                maximum = std::max(maximum, next.phase_sizes[phase][group]);
+            }
+            const size_t alignment = next.groups[group].alignment;
+            if (alignment == 0) {
+                continue;
+            }
+            size_t padded = 0;
+            if (maximum > std::numeric_limits<size_t>::max() - host_slack ||
+                    !workspace_align_up(maximum + host_slack, host_slack, padded) ||
+                    (padded % alignment != 0 && !workspace_align_up(padded, alignment, padded))) {
+                return false;
+            }
+            for (size_t phase = 0; phase < n_phases; ++phase) {
+                next.phase_sizes[phase][group] = padded;
+            }
+            next.groups[group].size = padded;
+        }
         output = std::move(next);
         return true;
     } catch (const std::bad_alloc &) {

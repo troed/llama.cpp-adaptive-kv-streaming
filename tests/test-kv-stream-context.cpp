@@ -224,7 +224,9 @@ static void test_dflash_native(testing & t, llama_model * model) {
     llama_synchronize(draft->context());
     t.assert_true(cache_owner->finish_write(prediction,proposals.size() == 1));
     t.assert_equal(size_t(1), proposals.size());
-    t.assert_equal(COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH, common_speculative_get_last_type(spec.get(), 0));
+    const auto draft_type = llama_model_dflash_variant(llama_get_model(draft->context())) == LLAMA_DFLASH_VARIANT_DFLASH2 ?
+            COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH2 : COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH;
+    t.assert_equal(draft_type, common_speculative_get_last_type(spec.get(), 0));
     const auto prediction_stats = common_speculative_get_stats(spec.get());
     if (!t.assert_equal(size_t(1), prediction_stats.size())) return;
     t.assert_equal(size_t(1), prediction_stats[0].n_call_draft);

@@ -1839,9 +1839,9 @@ bool llama_context::prepare_compute_arenas(
         stream = kv_resources.full ? kv_resources.full->get_kv_stream() : nullptr;
         if (!stream) return false;
     }
-    // Only KV streaming and attached MTP borrow a graph workspace. Other contexts keep the
-    // scheduler's growable compute buffers, so graphs larger than the reserve-time size still fit.
-    if (stream == nullptr && !cparams.mtp_publish_host) {
+    // Only KV streaming, a borrowing serial child and an MTP publisher need a graph workspace. Other
+    // contexts keep the scheduler's growable compute buffers, so graphs larger than the reserve size still fit.
+    if (stream == nullptr && !cparams.mtp_publish_host && !cparams.serial_block_rows && !cparams.kv_shared_read) {
         return true;
     }
     if (!cparams.pipeline_parallel && cparams.n_seq_max == 1 &&
