@@ -80,8 +80,8 @@ flash-attn = on
 - DFlash2 also accepts an `ngram-*` drafter alongside it
   (`--spec-type ngram-simple,draft-dflash`). The attached ngram depth is capped to
   the 8-row streamed span path (7 tokens), so the pair stays on the span path
-  instead of reserving the wider verify graph the DFlash2 serial arena cannot host.
-  DFlash2-only and MTP+ngram are unchanged.
+  instead of reserving the wider verify graph the DFlash2 serial arena cannot host
+  [see the limits](#draft-length-limits). DFlash2-only and MTP+ngram are unchanged.
 
 Previous fork of Raymond's v1 + ejectable MTP/DFlash2 and ngram-* is on [this branch](https://github.com/troed/llama.cpp-adaptive-kv-streaming/tree/feature/kv-stream-phase-arena-spec)
 ## Drafter configurations: MTP5 + ngram, and DFlash2
@@ -161,6 +161,38 @@ column is the live preset after the swap: `--spec-type draft-dflash
 sidecar, `shared-device-memory-mib 3728`, `ctx-size 200192`, Q5_1 K / V and no
 vision projector. The MTP5+ngram column uses the same target and KV, a 4096 MiB
 arena and `mmproj` disabled.
+
+### Draft length limits
+
+The widest draft any configured speculator can produce sets the streamed verify
+width (one plus that number) and the per-batch output allowance, which the load
+log prints as `n_outputs_max`. The width is clamped to the context and ubatch,
+so a wide draft needs an ubatch at least that large.
+
+| Configuration | Draft tokens | Verify rows |
+| --- | ---: | ---: |
+| MTP5, attached and streamed | 5 | 6 |
+| MTP5 + ngram-simple | 48 | 49 |
+| DFlash2 only, `--spec-draft-n-max 4` (this preset) | 4 | 5 |
+| DFlash2 only, `--spec-draft-n-max 7` (maximum) | 7 | 8 |
+| DFlash2 + ngram-simple | 7 | 8 |
+| DSpark or Lilicorr + ngram-simple | 7 | 8 |
+
+ngram-simple defaults to `--spec-ngram-simple-size-m 48`, so beside attached MTP
+it can propose 48 tokens. The 49 rows are the ngram drafter's, not MTP's: the
+attached head alone contributes at most 5. That verify is admitted because a
+draft wider than the span tile runs as consecutive span-width row tiles [^3]. A
+DFlash2 sidecar cannot host a wider verify graph, so every DFlash family head
+(DFlash2, DSpark, Lilicorr) caps its ngram companion at 7 drafts: the pair stays
+at 8 rows, the span kernel's query width. The cap applies whatever
+`--spec-ngram-simple-size-m` says, and `ngram-map-k4v` next to DFlash2 is checked
+against 1-7 at load.
+
+DFlash2 alone admits `--spec-draft-n-max` 1-7, that is 2-8 rows. Attached MTP
+with streamed KV is capped at 5 drafts (6 rows); a larger
+`--spec-draft-n-max` is refused at load with "attached MTP KV streaming supports
+at most 5 draft tokens". The limits live in `common/speculative.cpp`
+(`common_speculative_n_max`).
 
 ---
 
