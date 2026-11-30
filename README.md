@@ -5,7 +5,8 @@ This is a fork of
 
 ## Installation TL;DR if you have a 16GB CUDA card:
 
-Download this [ASCII condensed version of ByteShape Qwen3.8-27B-IQ4_XS](https://huggingface.co/troed/Qwen3.8-27B-ASCII-Condensed).
+Download this [ASCII condensed version of ByteShape Qwen3.8-27B-IQ4_XS](https://huggingface.co/troed/Qwen3.8-27B-ASCII-Condensed)
+and its matching [DFlash2 sidecar](https://huggingface.co/HermiHg/Qwen3.8-27B-DFlash2-Q2_K_S-MIX-GGUF).
 Clone and compile this repo:
 
 ```
@@ -23,14 +24,17 @@ Put this in your models-preset.ini:
 
 ```
 [Qwen3.8-27B]
-spec-type = ngram-simple,draft-mtp
+spec-type = ngram-simple,draft-dflash
 spec-draft-sampling = probabilistic
-spec-draft-n-max = 5
-spec-draft-p-min = 0.7
+spec-draft-n-max = 4
+spec-draft-p-min = 0.0
 device-draft = CUDA0
 n-gpu-layers-draft = all
+# Matching DFlash2 sidecar
+md = Qwen3.8-27B-ASCII-Condensed-DFlash2-Q2_K_S-MIX.gguf
 # If all 16GB are available to the model, else lower this value
-shared-device-memory-mib = 3904
+shared-device-memory-mib = 3584
+recurrent-rollback = compact
 # Any suitable template
 chat-template-file = chat_template_qwen3.8.jinja
 m = Qwen3.8-27B-ASCII-Condensed-IQ4_XS-3.84bpw.gguf
@@ -56,8 +60,19 @@ load-mode = none
 flash-attn = on
 ```
 
+The 3584 MiB arena leaves room for the DFlash2 sidecar, which loads outside it.
+`recurrent-rollback = compact` keeps the recurrent state small enough that the
+decode KV pool stays resident at 160k. MTP5 + ngram needs `4096` and
+`recurrent-rollback = ram` instead; see
+[the comparison](#drafter-configurations-dflash2--ngram-recommended-and-mtp5--ngram).
+
 ## What's different compared to Raymond's own repo
 
+- DFlash2 + ngram is the recommended drafter: four DFlash2 proposals beside
+  `ngram-simple`, compact recurrent rollback and the vision projector loaded. It
+  decodes 1.17-1.74x the MTP5+ngram rate at 40k-160k on the same target and KV
+  [see the comparison](#drafter-configurations-dflash2--ngram-recommended-and-mtp5--ngram).
+  The installation TL;DR uses it.
 - Synced to upstream llama.cpp: merged
   [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)
   [`42f6a58fd`](https://github.com/ggml-org/llama.cpp/commit/42f6a58fd1bfd475d9f09ea3bf7ef671c059eaf2) (2026-11-22).
@@ -81,51 +96,63 @@ flash-attn = on
   (`--spec-type ngram-simple,draft-dflash`). The attached ngram depth is capped to
   the 8-row streamed span path (7 tokens), so the pair stays on the span path
   instead of reserving the wider verify graph the DFlash2 serial arena cannot host
-  [see the limits](#draft-length-limits). DFlash2-only and MTP+ngram are unchanged.
+  [see the limits](#draft-length-limits). DFlash2-only and MTP+ngram remain
+  available.
 
 Previous fork of Raymond's v1 + ejectable MTP/DFlash2 and ngram-* is on [this branch](https://github.com/troed/llama.cpp-adaptive-kv-streaming/tree/feature/kv-stream-phase-arena-spec)
-## Drafter configurations: MTP5 + ngram, and DFlash2
+## Drafter configurations: DFlash2 + ngram (recommended), and MTP5 + ngram
 
-Both columns come from the same model, the same build and the same single GPU,
-at temperature 0 on one serial request. The first adds an ngram drafter alongside
-MTP5 (`--spec-type ngram-simple,draft-mtp`, `--spec-draft-n-max 5`) [^3]; the
-second swaps the attached MTP head for the DFlash2 sidecar (`--spec-type
-draft-dflash`, `--spec-draft-n-max 4`, `--spec-draft-p-min 0.0`), which drafts
-from a bounded window rather than a full-history head [^4].
+DFlash2 + ngram is the recommended drafter. It runs the DFlash2 sidecar at four
+proposals beside the ngram-simple drafter (`--spec-type ngram-simple,draft-dflash`,
+`--spec-draft-n-max 4`, `--spec-draft-p-min 0.0`) with the vision projector
+loaded. DFlash2 drafts from a bounded window rather than a full-history head
+[^4]; the ngram drafter proposes from token history and is capped to the same
+depth [see the limits](#draft-length-limits). The comparison column keeps the
+attached MTP head at five proposals beside ngram-simple (`--spec-type
+ngram-simple,draft-mtp`, `--spec-draft-n-max 5`, `--spec-draft-p-min 0.8`) [^3].
 
-Both were measured on 2026-11-30 from one build, back to back: Q5_1 K / Q5_1 V,
-no `mmproj`, `shared-device-memory-mib 4096` for MTP5+ngram and 3728 for DFlash2,
-`--spec-draft-p-min 0.8` and 0.0 respectively, on an RTX 5060 Ti with CUDA
-graphs enabled. Each row is the median of three warm runs over the frozen corpus,
-each after a cold request with a unique nonce; the cold point gives prefill, and
+Both columns were measured on 2026-11-30 on an RTX 5060 Ti with CUDA graphs
+enabled, temperature 0, one serial request, Q5_1 K / Q5_1 V and `ctx-size
+200192`. DFlash2 uses `shared-device-memory-mib 3584`, `recurrent-rollback =
+compact` and the F16 `mmproj`; MTP5+ngram uses 4096, `ram` rollback and no
+`mmproj`. Each row is the median of three warm runs over the frozen corpus, each
+after a cold request with a unique nonce; the cold point gives prefill, and
 acceptance is prompt-dependent.
 
 Decode, tokens per second:
 
-| Context | MTP5 + ngram | DFlash2 |
+| Context | DFlash2 + ngram | MTP5 + ngram |
 | --- | --- | --- |
-| 40k | 30.81 | 40.62 |
-| 80k | 25.99 | 38.76 |
-| 120k | 22.04 | 30.90 |
-| 160k | 16.06 | 20.18 |
+| 40k | 36.06 | 30.81 |
+| 80k | 38.39 | 25.99 |
+| 120k | 28.69 | 22.04 |
+| 160k | 27.93 | 16.06 |
 
 Prefill, tokens per second - the depth does not reach this path:
 
-| Context | MTP5 + ngram | DFlash2 |
+| Context | DFlash2 + ngram | MTP5 + ngram |
 | --- | --- | --- |
-| 40k | 833.3 | 878.0 |
-| 80k | 679.2 | 719.4 |
-| 120k | 568.4 | 606.4 |
-| 160k | 489.7 | 523.5 |
+| 40k | 842.0 | 833.3 |
+| 80k | 694.0 | 679.2 |
+| 120k | 588.6 | 568.4 |
+| 160k | 510.9 | 489.7 |
 
-DFlash2 is ahead of MTP5+ngram at every depth: 40.62 against 30.81 tok/s at 40k
-(1.32x), 30.90 against 22.04 at 120k (1.40x), 20.18 against 16.06 at 160k
-(1.26x), carrying 2.1-2.35 tokens per step against 1.77-1.83. Its acceptance
-reads lower (0.28-0.34) only because `p-min 0.0` attempts more drafts; tokens per
-step is the comparable number. Prefill also favours DFlash2 by 5-7% at every
-depth on the same target file; that path does not run the drafter and the gap was
-not isolated. Both columns jump in step cost at 160k as the streamed KV spills and
-reloads (DFlash2 67.6 to 105.3 ms, MTP5+ngram 79.8 to 113.4 ms).
+DFlash2 is ahead at every depth: 36.06 against 30.81 tok/s at 40k (1.17x), 38.39
+against 25.99 at 80k (1.48x), 28.69 against 22.04 at 120k (1.30x) and 27.93
+against 16.06 at 160k (1.74x). It carries 1.97-2.39 tokens per step against
+1.77-1.83. Its acceptance reads lower (0.24-0.35) because `p-min 0.0` attempts
+more drafts; tokens per step is the comparable number. Prefill favours DFlash2 by
+1-4% at every depth on the same target file; that path does not run the drafter
+and the gap was not isolated.
+
+The extra 160k margin is the compact rollback. With full-state rollback the
+recurrent state takes 1255 MiB of the arena and leaves 2432 MiB for the decode KV
+pool, so the stream reloads from host on every step; that preset cost 105.3 ms
+per step at 160k. Compact keeps the state at 348 MiB and the pool at 3339 MiB,
+so the step cost only rises from 68.4 to 76.1 ms and the reload cliff that costs
+MTP5+ngram about 40% of its step time does not appear. Raw runs, the
+seven-proposal comparison and the image check:
+`benchmarks/results/2026-11-30-longctx-dflash4-compact-mmproj.md`.
 
 [^1]: The streamed verify width is derived from the configured speculators, one
 plus the widest draft any of them can produce, and clamped to the context and
@@ -135,9 +162,9 @@ model's own tile workspace, so on the shared-arena path the decode phase keeps
 its KV pool.
 
 [^2]: `--spec-draft-p-min` is the draft's minimum sampling probability. The
-MTP5+ngram row uses 0.8, the DFlash2 row 0.0; the installation TL;DR uses 0.7. A
-different value changes how often the draft continues, so it moves acceptance and
-realized width, and the tables are not comparable across values.
+MTP5+ngram row uses 0.8 and the DFlash2 row 0.0, which the installation TL;DR
+also uses. A different value changes how often the draft continues, so it moves
+acceptance and realized width, and the tables are not comparable across values.
 
 [^3]: A wide ngram verify used to cost memory rather than drafting:
 ngram-simple's default `--spec-ngram-simple-size-m 48` makes the streamed verify
@@ -151,16 +178,21 @@ as consecutive span-width row tiles over the same KV span
 whenever the stream can tile and the ngram column's KV pool matches MTP5's. The
 same admission change lets the vision projector carry an `ngram-*` drafter
 alongside `draft-mtp`; the vision arena previously accepted only plain
-`draft-mtp`.
+`draft-mtp`. DFlash2 image input is supported too, with or without its ngram
+companion, through the same shared arena (see
+[DFlash2 image support](docs/multimodal/dflash2-vision.md)).
 
 [^4]: DFlash2 is a separate five-layer sidecar with a 2,048-token sliding window
 that consumes target features and drafts a candidate block; it is not another
 attached MTP head (see [DFlash2](DFLASH2_ADAPTIVE_KV_ROADMAP.md)). The measured
-column is the live preset after the swap: `--spec-type draft-dflash
+column is the recommended preset: `--spec-type ngram-simple,draft-dflash
 --spec-draft-n-max 4 --spec-draft-p-min 0.0`, the ASCII-Condensed `Q2_K_S-MIX`
-sidecar, `shared-device-memory-mib 3728`, `ctx-size 200192`, Q5_1 K / V and no
-vision projector. The MTP5+ngram column uses the same target and KV, a 4096 MiB
-arena and `mmproj` disabled.
+sidecar, `shared-device-memory-mib 3584`, `recurrent-rollback = compact`,
+`ctx-size 200192`, Q5_1 K / V and the F16 `mmproj`. Four proposals beat seven:
+the ngram companion is clamped to the draft depth, so seven mostly adds rejected
+continuations (2.10 against 2.31 tokens per step at 40k on one fixed prompt,
+and lower decode at every depth). The MTP5+ngram column uses the same target and
+KV, a 4096 MiB arena, `recurrent-rollback = ram` and `mmproj` disabled.
 
 ### Draft length limits
 
@@ -173,9 +205,9 @@ so a wide draft needs an ubatch at least that large.
 | --- | ---: | ---: |
 | MTP5, attached and streamed | 5 | 6 |
 | MTP5 + ngram-simple | 48 | 49 |
-| DFlash2 only, `--spec-draft-n-max 4` (this preset) | 4 | 5 |
+| DFlash2 only, `--spec-draft-n-max 4` (recommended preset) | 4 | 5 |
 | DFlash2 only, `--spec-draft-n-max 7` (maximum) | 7 | 8 |
-| DFlash2 + ngram-simple | 7 | 8 |
+| DFlash2 + ngram-simple, `--spec-draft-n-max 7` | 7 | 8 |
 | DSpark or Lilicorr + ngram-simple | 7 | 8 |
 
 ngram-simple defaults to `--spec-ngram-simple-size-m 48`, so beside attached MTP
@@ -183,15 +215,16 @@ it can propose 48 tokens. The 49 rows are the ngram drafter's, not MTP's: the
 attached head alone contributes at most 5. That verify is admitted because a
 draft wider than the span tile runs as consecutive span-width row tiles [^3]. A
 DFlash2 sidecar cannot host a wider verify graph, so every DFlash family head
-(DFlash2, DSpark, Lilicorr) caps its ngram companion at 7 drafts: the pair stays
-at 8 rows, the span kernel's query width. The cap applies whatever
-`--spec-ngram-simple-size-m` says, and `ngram-map-k4v` next to DFlash2 is checked
-against 1-7 at load.
+(DFlash2, DSpark, Lilicorr) caps its ngram companion at 7 drafts, and never above
+the configured `--spec-draft-n-max`: at 7 the pair stays at 8 rows, the span
+kernel's query width, and at the recommended 4 it verifies 5 rows. The cap
+applies whatever `--spec-ngram-simple-size-m` says, and `ngram-map-k4v` next to
+DFlash2 is checked against 1-7 at load.
 
-DFlash2 alone admits `--spec-draft-n-max` 1-7, that is 2-8 rows. Attached MTP
-with streamed KV is capped at 5 drafts (6 rows); a larger
-`--spec-draft-n-max` is refused at load with "attached MTP KV streaming supports
-at most 5 draft tokens". The limits live in `common/speculative.cpp`
+DFlash2 alone admits `--spec-draft-n-max` 1-7, that is 2-8 rows; the recommended
+preset uses 4. Attached MTP with streamed KV is capped at 5 drafts (6 rows); a
+larger `--spec-draft-n-max` is refused at load with "attached MTP KV streaming
+supports at most 5 draft tokens". The limits live in `common/speculative.cpp`
 (`common_speculative_n_max`).
 
 ---
@@ -432,7 +465,7 @@ $FIT += @('--image-max-tokens', '4096', '--fixed-image-budget')
 | DFlash2 | Qwen only | 1-7 | Matching DFlash2 sidecar. |
 | DFlash2 + K4V | Qwen only | Neural and copied lengths independently 1-7 | The same sidecar, retained for fallback. |
 
-Open and apply **one** mode below. Gemma + DFlash2, Gemma + DFlash2/K4V, and simultaneous MTP + DFlash2 are unsupported. A longer draft is not necessarily faster.
+Open and apply **one** mode below. Gemma + DFlash2, Gemma + DFlash2/K4V, and simultaneous MTP + DFlash2 are unsupported. A longer draft is not necessarily faster. The fork's recommended streamed preset is DFlash2 beside `ngram-simple` at four proposals with compact rollback, which is not one of the single-mode examples below; see [the comparison](#drafter-configurations-dflash2--ngram-recommended-and-mtp5--ngram).
 
 <details>
 <summary>Target only</summary>

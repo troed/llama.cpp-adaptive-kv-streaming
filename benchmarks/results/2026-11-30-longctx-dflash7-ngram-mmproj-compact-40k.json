@@ -1,0 +1,56 @@
+{
+  "tag": "dflash7-ngram-mmproj-compact",
+  "url": "http://192.168.0.2:8100",
+  "model": "Qwen3.8-27B",
+  "max_tokens": 256,
+  "warm_runs": 1,
+  "tokens_per_word": 1.45975,
+  "points": [
+    {
+      "target": 40000,
+      "words": 27401,
+      "cold": {
+        "prompt_n": 38326,
+        "cached_n": 42,
+        "prompt_ms": 45744.46,
+        "prompt_tok_s": 837.8282310032735,
+        "predicted_n": 256,
+        "steps": 122,
+        "ms_per_step": 59.363983606557376,
+        "tokens_per_step": 2.098360655737705,
+        "tok_s": 35.20929370709126,
+        "draft_n": 835,
+        "draft_accepted": 134,
+        "acceptance": 0.16047904191616766,
+        "finish": "length",
+        "text_head": ""
+      },
+      "warm": [
+        {
+          "prompt_n": 4,
+          "cached_n": 38364,
+          "prompt_ms": 158.589,
+          "prompt_tok_s": 25.22243030727226,
+          "predicted_n": 256,
+          "steps": 122,
+          "ms_per_step": 59.85896721311475,
+          "tokens_per_step": 2.098360655737705,
+          "tok_s": 34.91814228910195,
+          "draft_n": 835,
+          "draft_accepted": 134,
+          "acceptance": 0.16047904191616766,
+          "finish": "length",
+          "text_head": ""
+        }
+      ],
+      "median": {
+        "prompt_n": 38326,
+        "prefill_tok_s": 837.8282310032735,
+        "ms_per_step": 59.85896721311475,
+        "tokens_per_step": 2.098360655737705,
+        "tok_s": 34.91814228910195,
+        "acceptance": 0.16047904191616766
+      }
+    }
+  ]
+}
