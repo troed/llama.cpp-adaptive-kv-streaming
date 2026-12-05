@@ -69,6 +69,20 @@ decode KV pool stays resident at 160k. MTP5 + ngram needs `4096` and
 [the comparison](#drafter-configurations-dflash2--ngram-recommended-and-mtp5--ngram).
 The older `shared-device-memory-mib` spelling of the arena key is still accepted.
 
+**The Q5_1 preset does not get direct page attention.** V3.2's direct page path is
+compiled and qualified only for 256-wide heads with `q8_0-q8_0`, `q8_0-q4_0` or
+`q4_0-q4_0` caches on Turing and newer, and it is selected only for three or more
+query rows on a fragmented or multi-slot history. The recommended `q5_1` K/V
+therefore stays on the native span path. A contiguous single-slot history would
+keep that path anyway, so serial decoding is unaffected; what is missed is
+multi-slot aggregate decode and cached continuations fragmented by earlier
+parallel work, where upstream measures 1.6-2.9x aggregate decode for the
+supported formats. Those formats instead cost arena space: `q8_0` K/V needs about
+1.4x the KV bytes of `q5_1` and `q4_0` about 0.75x, so a fixed arena holds roughly
+30 % fewer or 33 % more resident tokens. This build already compiles all three
+page pairs, so comparing them is a preset plus arena fit, not a rebuild. See
+[V3.2 direct page decode](#v32-direct-page-decode).
+
 ## What's different compared to Raymond's own repo
 
 - DFlash2 + ngram is the recommended drafter: four DFlash2 proposals beside
@@ -79,10 +93,11 @@ The older `shared-device-memory-mib` spelling of the arena key is still accepted
 - Synced to upstream llama.cpp: merged
   [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp)
   [`42f6a58fd`](https://github.com/ggml-org/llama.cpp/commit/42f6a58fd1bfd475d9f09ea3bf7ef671c059eaf2) (2026-11-22).
-- Synced to Raymond's adaptive-KV fork, now on V3 ("Oceanus", multi-slot): merged
+- Synced to Raymond's adaptive-KV fork, now on V3.2 ("Oceanus", multi-slot, direct
+  page attention): merged
   [RaymondHuang210129/llama.cpp-adaptive-kv-streaming](https://github.com/RaymondHuang210129/llama.cpp-adaptive-kv-streaming)
-  [`08be8d03b`](https://github.com/RaymondHuang210129/llama.cpp-adaptive-kv-streaming/commit/08be8d03b90f9102b0368b00322b94f97aa8e160)
-  (2026-11-28), including the v3.1 compact recurrent rollback.
+  [`defeec14a`](https://github.com/RaymondHuang210129/llama.cpp-adaptive-kv-streaming/commit/defeec14a32b22d58c961c4f4e0b41573c104048)
+  (2026-12-04), including the V3.1 compact recurrent rollback.
 - ngram speculators can run alongside attached MTP on a streamed context, serial
   and multi-slot alike:
   `--spec-type ngram-simple,draft-mtp` (any `ngram-*` type works) lets the ngram
